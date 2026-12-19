@@ -264,7 +264,7 @@ def patch_installed_loader(
     if "/NODEBUG" not in check.stdout:
         raise RuntimeError("mtype did not read back the /NODEBUG menu after mcopy")
     if patched_hal is not None:
-        run(
+        subprocess.run(
             [
                 "mattrib",
                 "-i",
