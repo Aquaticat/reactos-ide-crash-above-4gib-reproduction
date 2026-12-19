@@ -425,6 +425,13 @@ def command_boot(args: argparse.Namespace) -> int:
             f"screen text: {snippet!r})",
             file=sys.stderr,
         )
+        if "ntoskrnl" in text.lower():
+            try:
+                from capture_serial import capture
+
+                capture(work, installed, args.memory_mib, args.name, "Nehalem", 75)
+            except Exception as exc:  # noqa: BLE001 - diagnostic path
+                print(f"{args.name}: serial capture failed: {exc}", file=sys.stderr)
         return 1
     print(
         f"{args.name}: desktop reached with {args.memory_mib} MiB of RAM and an IDE disk",

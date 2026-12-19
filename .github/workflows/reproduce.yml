@@ -31,6 +31,8 @@ jobs:
             sleep 1
           done
           test -r /dev/kvm && test -w /dev/kvm
+          lscpu
+          lsmod | grep -E '^kvm(_intel|_amd)?\b' || true
 
       - name: Install media tools on the runner
         run: |
@@ -86,7 +88,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: screens
-          path: work/*-screen.ppm
+          path: |
+            work/*-screen.ppm
+            work/*-debug-serial.txt
           if-no-files-found: ignore
 
   patched-hal:
@@ -159,6 +163,8 @@ jobs:
             sleep 1
           done
           test -r /dev/kvm && test -w /dev/kvm
+          lscpu
+          lsmod | grep -E '^kvm(_intel|_amd)?\b' || true
 
       - name: Install media tools on the runner
         run: |
@@ -208,5 +214,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: patched-screens
-          path: work/*-screen.ppm
+          path: |
+            work/*-screen.ppm
+            work/*-debug-serial.txt
           if-no-files-found: ignore
