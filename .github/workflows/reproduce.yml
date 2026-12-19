@@ -115,6 +115,13 @@ jobs:
           ./build_rosbe_ci.sh "$PWD/RosBE-CI"
           test -x "$PWD/RosBE-CI/RosBE.sh"
 
+      - name: Save RosBE cache
+        if: ${{ steps.get_rosbe.outputs.cache-hit != 'true' && always() }}
+        uses: actions/cache/save@v5
+        with:
+          path: RosBE-CI
+          key: RosBE-CI-${{ runner.os }}-${{ steps.get_rosbe_spec.outputs.march-sha }}-${{ steps.get_rosbe_spec.outputs.git-sha }}-${{ hashFiles('./build_rosbe_ci.sh') }}
+
       - name: Fetch ReactOS source and apply the HAL patch
         run: |
           git init reactos

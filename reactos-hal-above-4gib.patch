@@ -40,7 +40,7 @@ index 782831eb..8e1c343a 100644
      HaliAcpiTimerInit(0, 0);
  
 diff --git a/hal/halx86/generic/dma.c b/hal/halx86/generic/dma.c
-index ad0f761e..2fc7e4a8 100644
+index ad0f761e..2e14860b 100644
 --- a/hal/halx86/generic/dma.c
 +++ b/hal/halx86/generic/dma.c
 @@ -703,7 +703,8 @@ HalGetAdapter(IN PDEVICE_DESCRIPTION DeviceDescription,
@@ -92,15 +92,14 @@ index ad0f761e..2fc7e4a8 100644
      SgSize = sizeof(SCATTER_GATHER_CONTEXT);
  
      *ScatterGatherListSize = SgSize;
-@@ -2003,7 +2016,10 @@ IoFlushAdapterBuffers(IN PADAPTER_OBJECT AdapterObject,
+@@ -2003,7 +2016,9 @@ IoFlushAdapterBuffers(IN PADAPTER_OBJECT AdapterObject,
              if ((PhysicalAddress.QuadPart + Length) > HighestAcceptableAddress.QuadPart)
              {
                  HalpCopyBufferMap(Mdl,
 -                                  RealMapRegisterBase,
 +                                  RealMapRegisterBase +
 +                                      (((ULONG_PTR)CurrentVa -
-+                                        (ULONG_PTR)MmGetMdlVirtualAddress(Mdl)) >>
-+                                       PAGE_SHIFT),
++                                        (ULONG_PTR)Mdl->StartVa) >> PAGE_SHIFT),
                                    CurrentVa,
                                    Length,
                                    FALSE);
