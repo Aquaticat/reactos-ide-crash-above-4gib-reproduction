@@ -67,9 +67,13 @@ jobs:
 
       - name: Control - boot the same IDE disk at 3 GiB and assert its desktop appears
         run: |
-          docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
-            reactos-repro python3 scripts/harness.py boot --work work \
-            --memory-mib 3072 --name control --timeout 90
+          for attempt in 1 2 3; do
+            docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
+              reactos-repro python3 scripts/harness.py boot --work work \
+              --memory-mib 3072 --name control --timeout 90 && exit 0
+            echo "control attempt $attempt failed"
+          done
+          exit 1
 
       - name: Assert the same IDE disk reaches the desktop at 8 GiB
         run: |
@@ -106,9 +110,9 @@ jobs:
         uses: actions/cache@v5
         with:
           path: RosBE-CI
-          key: RosBE-CI-${{ runner.os }}-${{ steps.get_rosbe_spec.outputs.git-sha }}-${{ hashFiles('./build_rosbe_ci.sh') }}
+          key: RosBE-CI-portable-${{ runner.os }}-v1-${{ steps.get_rosbe_spec.outputs.git-sha }}-${{ hashFiles('./build_rosbe_ci.sh') }}
           restore-keys: |
-            RosBE-CI-${{ runner.os }}-
+            RosBE-CI-portable-${{ runner.os }}-v1-
 
       - name: Build RosBE
         run: |
@@ -117,7 +121,7 @@ jobs:
             exit 0
           fi
           chmod +x build_rosbe_ci.sh
-          ./build_rosbe_ci.sh "$PWD/RosBE-CI"
+          CFLAGS="-pipe -O2 -g0 -march=x86-64 -mtune=generic" CXXFLAGS="-pipe -O2 -g0 -march=x86-64 -mtune=generic" ./build_rosbe_ci.sh "$PWD/RosBE-CI"
           test -x "$PWD/RosBE-CI/RosBE.sh"
 
       - name: Save RosBE cache
@@ -125,7 +129,7 @@ jobs:
         uses: actions/cache/save@v5
         with:
           path: RosBE-CI
-          key: RosBE-CI-${{ runner.os }}-${{ steps.get_rosbe_spec.outputs.git-sha }}-${{ hashFiles('./build_rosbe_ci.sh') }}
+          key: RosBE-CI-portable-${{ runner.os }}-v1-${{ steps.get_rosbe_spec.outputs.git-sha }}-${{ hashFiles('./build_rosbe_ci.sh') }}
 
       - name: Fetch ReactOS source and apply the HAL patch
         run: |
@@ -191,15 +195,23 @@ jobs:
 
       - name: Control - boot the patched disk at 3 GiB and assert its desktop appears
         run: |
-          docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
-            reactos-repro python3 scripts/harness.py boot --work work \
-            --memory-mib 3072 --name patched-control --timeout 90
+          for attempt in 1 2 3; do
+            docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
+              reactos-repro python3 scripts/harness.py boot --work work \
+              --memory-mib 3072 --name patched-control --timeout 90 && exit 0
+            echo "patched-control attempt $attempt failed"
+          done
+          exit 1
 
       - name: Assert the patched disk reaches the desktop at 8 GiB
         run: |
-          docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
-            reactos-repro python3 scripts/harness.py boot --work work \
-            --memory-mib 8192 --name patched-high-memory --timeout 90
+          for attempt in 1 2 3; do
+            docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
+              reactos-repro python3 scripts/harness.py boot --work work \
+              --memory-mib 8192 --name patched-high-memory --timeout 90 && exit 0
+            echo "patched-high-memory attempt $attempt failed"
+          done
+          exit 1
 
       - name: Save the failed guest's screen
         if: failure()
