@@ -19,18 +19,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Enable /dev/kvm
+      - name: Log runner CPU and loaded KVM module
         run: |
-          sudo modprobe kvm 2>/dev/null || true
-          sudo modprobe kvm_intel 2>/dev/null || sudo modprobe kvm_amd 2>/dev/null || true
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          for attempt in $(seq 1 10); do
-            [ -r /dev/kvm ] && [ -w /dev/kvm ] && break
-            sleep 1
-          done
-          test -r /dev/kvm && test -w /dev/kvm
           lscpu
           lsmod | grep -E '^kvm(_intel|_amd)?\b' || true
 
@@ -63,14 +53,14 @@ jobs:
       - name: Install ReactOS unattended on an IDE disk at 2 GiB
         run: |
           ISO=$(find work -maxdepth 1 -name 'reactos-*.iso' -print -quit)
-          docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
+          docker run --rm -v "$PWD:/workspace" -w /workspace \
             reactos-repro python3 scripts/harness.py install --work work \
             --boot-iso "$ISO" --timeout 300
 
       - name: Control - boot the same IDE disk at 3 GiB and assert its desktop appears
         run: |
           for attempt in 1 2 3; do
-            docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
+            docker run --rm -v "$PWD:/workspace" -w /workspace \
               reactos-repro python3 scripts/harness.py boot --work work \
               --memory-mib 3072 --name control --timeout 180 && exit 0
             echo "control attempt $attempt failed"
@@ -79,7 +69,7 @@ jobs:
 
       - name: Assert the same IDE disk reaches the desktop at 8 GiB
         run: |
-          docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
+          docker run --rm -v "$PWD:/workspace" -w /workspace \
             reactos-repro python3 scripts/harness.py boot --work work \
             --memory-mib 8192 --name high-memory --timeout 180
 
@@ -151,18 +141,8 @@ jobs:
           echo "cmake --build $PWD/build --target halmp -- -j $(nproc)" | ./RosBE-CI/RosBE.sh . 0 amd64
           cp build/hal/halx86/halmp.dll work/halmp-patched.dll
 
-      - name: Enable /dev/kvm
+      - name: Log runner CPU and loaded KVM module
         run: |
-          sudo modprobe kvm 2>/dev/null || true
-          sudo modprobe kvm_intel 2>/dev/null || sudo modprobe kvm_amd 2>/dev/null || true
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          for attempt in $(seq 1 10); do
-            [ -r /dev/kvm ] && [ -w /dev/kvm ] && break
-            sleep 1
-          done
-          test -r /dev/kvm && test -w /dev/kvm
           lscpu
           lsmod | grep -E '^kvm(_intel|_amd)?\b' || true
 
@@ -195,14 +175,14 @@ jobs:
         run: |
           ISO=$(find work -maxdepth 1 -name 'reactos-*.iso' -print -quit)
           test -n "$ISO"
-          docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
+          docker run --rm -v "$PWD:/workspace" -w /workspace \
             reactos-repro python3 scripts/harness.py install --work work \
             --boot-iso "$ISO" --timeout 300 --patched-hal work/halmp-patched.dll
 
       - name: Assert the patched disk reaches the desktop at 8 GiB
         run: |
           for attempt in 1 2 3; do
-            docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
+            docker run --rm -v "$PWD:/workspace" -w /workspace \
               reactos-repro python3 scripts/harness.py boot --work work \
               --memory-mib 8192 --name patched-high-memory --timeout 180 && exit 0
             echo "patched-high-memory attempt $attempt failed"

@@ -16,7 +16,7 @@ boots that installed disk twice:
   because the guest stops on the 32-bit IDE PRD assertion instead of reaching
   the desktop.
 
-The QEMU runs use QEMU 11.1.4 in an Arch Linux container with TCG, because KVM on AMD runners nested under Hyper-V booted the packaged nightly into an unrelated `ntoskrnl.exe` assertion.
+The QEMU runs use QEMU 11.1.4 in an Arch Linux container with TCG, because KVM on the AMD EPYC GitHub runner nested under Hyper-V booted the packaged nightly into an unrelated `ntoskrnl.exe` assertion.
 
 A red run on the step that asserts the 8 GiB boot is the expected outcome.
 
