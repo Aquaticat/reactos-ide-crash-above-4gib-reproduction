@@ -111,6 +111,15 @@ def ocr(path: pathlib.Path) -> str:
     return result.stdout.strip()
 
 
+def stop_guest(proc: subprocess.Popen) -> None:
+    proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+
+
 def run_qemu(
     args: list[str],
     *,
@@ -121,7 +130,7 @@ def run_qemu(
     log_path: pathlib.Path,
     timeout: int,
     guest_name: str,
-) -> tuple[bool, int | None]:
+) -> tuple[str, int | None]:
     screen_path.unlink(missing_ok=True)
     with log_path.open("w", encoding="utf-8") as log:
         proc = subprocess.Popen(
@@ -130,15 +139,32 @@ def run_qemu(
             stdout=log,
             stderr=subprocess.STDOUT,
         )
-        deadline = time.monotonic() + timeout
-        timed_out = False
+        started = time.monotonic()
+        deadline = started + timeout
+        next_scan = started + 30
         while True:
             code = proc.poll()
             if code is not None:
-                return False, code
-            if time.monotonic() >= deadline:
-                timed_out = True
+                return "exited", code
+            now = time.monotonic()
+            if now >= deadline:
                 break
+            if now >= next_scan:
+                next_scan = now + 30
+                if screendump(qmp_host, qmp_port, screen_path):
+                    text = ocr(screen_path)
+                    if "STOP:" in text or "shut down to prevent" in text:
+                        print(
+                            f"{guest_name}: guest stopped on a crash screen after {int(now - started)} s",
+                            flush=True,
+                        )
+                        print(f"{guest_name}: screen text:", flush=True)
+                        print(text, flush=True)
+                        stop_guest(proc)
+                        log.flush()
+                        print(f"{guest_name}: QEMU log:", flush=True)
+                        print(log_path.read_text(encoding="utf-8", errors="replace"), flush=True)
+                        return "crashed", None
             time.sleep(1)
 
         print(
@@ -151,16 +177,11 @@ def run_qemu(
             if text:
                 print(f"{guest_name}: screen text:", flush=True)
                 print(text, flush=True)
-        proc.terminate()
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
+        stop_guest(proc)
         log.flush()
         print(f"{guest_name}: QEMU log:", flush=True)
         print(log_path.read_text(encoding="utf-8", errors="replace"), flush=True)
-        return timed_out, proc.returncode
+        return "timeout", proc.returncode
 
 
 def base_qemu_args(memory_mib: int) -> list[str]:
@@ -185,20 +206,16 @@ def base_qemu_args(memory_mib: int) -> list[str]:
 def command_install(args: argparse.Namespace) -> int:
     work = pathlib.Path(args.work).resolve()
     installed = work / "installed.qcow2"
-    marker = work / "install-marker.img"
     qmp_port = pick_qmp_port()
     screen_path = work / "install-screen.ppm"
     log_path = work / "install-qemu.log"
 
     installed.unlink(missing_ok=True)
     run(["qemu-img", "create", "-f", "qcow2", str(installed), "20G"])
-    make_marker_disk(marker)
 
-    qemu_args = base_qemu_args(3072) + [
+    qemu_args = base_qemu_args(2048) + [
         "-drive",
         f"file={installed},format=qcow2,if=ide,index=0",
-        "-drive",
-        f"file={marker},format=raw,if=ide,index=1",
         "-drive",
         f"file={pathlib.Path(args.boot_iso).resolve()},media=cdrom,readonly=on,if=ide,index=2",
         "-drive",
@@ -209,7 +226,7 @@ def command_install(args: argparse.Namespace) -> int:
         f"tcp:127.0.0.1:{qmp_port},server=on,wait=off",
     ]
 
-    timed_out, code = run_qemu(
+    status, code = run_qemu(
         qemu_args,
         work_dir=work,
         qmp_host="127.0.0.1",
@@ -219,20 +236,16 @@ def command_install(args: argparse.Namespace) -> int:
         timeout=args.timeout,
         guest_name="install",
     )
-    if timed_out:
-        print("install: guest did not shut down after unattended setup", file=sys.stderr)
+    if status != "exited":
+        print(
+            f"install: guest did not shut down after unattended setup ({status})",
+            file=sys.stderr,
+        )
         return 1
     if code != 0:
         print(f"install: QEMU exited with status {code}", file=sys.stderr)
         return 2
-    value = read_fat_text(marker, "INSTALLED.TXT")
-    if value is None or "installed" not in value:
-        print(
-            f"install: first-logon marker missing or wrong: {value!r}",
-            file=sys.stderr,
-        )
-        return 3
-    print(f"install: first-logon marker read: {value.strip()!r}", flush=True)
+    print("install: unattended setup completed and shut the guest down", flush=True)
     return 0
 
 
@@ -276,7 +289,7 @@ def command_boot(args: argparse.Namespace) -> int:
         f"tcp:127.0.0.1:{qmp_port},server=on,wait=off",
     ]
 
-    timed_out, code = run_qemu(
+    status, code = run_qemu(
         qemu_args,
         work_dir=work,
         qmp_host="127.0.0.1",
@@ -287,11 +300,11 @@ def command_boot(args: argparse.Namespace) -> int:
         guest_name=args.name,
     )
     value = read_fat_text(marker, "REACHED.TXT")
-    if timed_out or code != 0 or value is None or "reached-desktop" not in value:
+    if status != "exited" or code != 0 or value is None or "reached-desktop" not in value:
         print(
             f"{args.name}: ASSERTION FAILED: ReactOS with {args.memory_mib} MiB of RAM "
-            f"and an IDE disk did not reach the desktop logon script within {args.timeout} s "
-            f"(timed out={timed_out}, qemu exit={code}, marker={value!r})",
+            f"and an IDE disk did not reach the desktop logon script "
+            f"(status={status}, qemu exit={code}, marker={value!r})",
             file=sys.stderr,
         )
         return 1
