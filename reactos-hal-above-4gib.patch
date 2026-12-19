@@ -1,0 +1,80 @@
+diff --git a/hal/halx86/acpi/halacpi.c b/hal/halx86/acpi/halacpi.c
+index 782831eb..8e1c343a 100644
+--- a/hal/halx86/acpi/halacpi.c
++++ b/hal/halx86/acpi/halacpi.c
+@@ -795,6 +795,8 @@ HalpSetupAcpiPhase0(IN PLOADER_PARAMETER_BLOCK LoaderBlock)
+     PFADT Fadt;
+     ULONG TableLength;
+     PHYSICAL_ADDRESS PhysicalAddress;
++    PLIST_ENTRY ListEntry;
++    PMEMORY_ALLOCATION_DESCRIPTOR MdBlock;
+ 
+     /* Only do this once */
+     if (HalpProcessedACPIPhase0) return STATUS_SUCCESS;
+@@ -842,6 +844,27 @@ HalpSetupAcpiPhase0(IN PLOADER_PARAMETER_BLOCK LoaderBlock)
+         HalpPhysicalMemoryMayAppearAbove4GB = TRUE;
+     }
+ 
++    /* Check if the loader reported usable memory above 4GB */
++    if (!HalpPhysicalMemoryMayAppearAbove4GB)
++    {
++        for (ListEntry = LoaderBlock->MemoryDescriptorListHead.Flink;
++             ListEntry != &LoaderBlock->MemoryDescriptorListHead;
++             ListEntry = ListEntry->Flink)
++        {
++            MdBlock = CONTAINING_RECORD(ListEntry,
++                                        MEMORY_ALLOCATION_DESCRIPTOR,
++                                        ListEntry);
++            if (((MdBlock->MemoryType == LoaderFree) ||
++                 (MdBlock->MemoryType == LoaderFirmwareTemporary)) &&
++                (((ULONGLONG)MdBlock->BasePage + MdBlock->PageCount) >
++                 (0x100000000ULL >> PAGE_SHIFT)))
++            {
++                HalpPhysicalMemoryMayAppearAbove4GB = TRUE;
++                break;
++            }
++        }
++    }
++
+     /* Setup the ACPI timer */
+     HaliAcpiTimerInit(0, 0);
+ 
+diff --git a/hal/halx86/generic/dma.c b/hal/halx86/generic/dma.c
+index ad0f761e..05141530 100644
+--- a/hal/halx86/generic/dma.c
++++ b/hal/halx86/generic/dma.c
+@@ -703,7 +703,8 @@ HalGetAdapter(IN PDEVICE_DESCRIPTION DeviceDescription,
+     /*
+      * Calculate the number of map registers.
+      *
+-     * - For EISA and PCI scatter/gather no map registers are needed.
++     * - For EISA and PCI scatter/gather no map registers are needed, unless
++     *   the device cannot address memory above 4GB and such memory is present.
+      * - For ISA slave scatter/gather one map register is needed.
+      * - For all other cases the number of map registers depends on
+      *   DeviceDescription->MaximumLength.
+@@ -711,7 +712,10 @@ HalGetAdapter(IN PDEVICE_DESCRIPTION DeviceDescription,
+     MaximumLength = DeviceDescription->MaximumLength & MAXLONG;
+     if ((DeviceDescription->ScatterGather) &&
+         ((DeviceDescription->InterfaceType == Eisa) ||
+-         (DeviceDescription->InterfaceType == PCIBus)))
++         (DeviceDescription->InterfaceType == PCIBus)) &&
++        (DeviceDescription->Dma64BitAddresses ||
++         !DeviceDescription->Dma32BitAddresses ||
++         !HalpPhysicalMemoryMayAppearAbove4GB))
+     {
+         MapRegisters = 0;
+     }
+diff --git a/hal/halx86/include/halp.h b/hal/halx86/include/halp.h
+index 331ab29f..a5b0c00c 100644
+--- a/hal/halx86/include/halp.h
++++ b/hal/halx86/include/halp.h
+@@ -628,6 +628,8 @@ HalInitializeBios(
+ 
+ extern BOOLEAN HalpNMIInProgress;
+ 
++extern BOOLEAN HalpPhysicalMemoryMayAppearAbove4GB;
++
+ extern ADDRESS_USAGE HalpDefaultIoSpace;
+ 
+ extern KSPIN_LOCK HalpSystemHardwareLock;

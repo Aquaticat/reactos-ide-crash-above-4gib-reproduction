@@ -19,3 +19,11 @@ boots that installed disk twice:
 The QEMU runs use QEMU 11.1.4 in an Arch Linux container with `/dev/kvm`.
 
 A red run on the step that asserts the 8 GiB boot is the expected outcome.
+
+`reactos-hal-above-4gib.patch` is a minimal patch to ReactOS's HAL `dma.c`,
+`halacpi.c` and `halp.h`. The separate `patched-hal` workflow job fetches
+ReactOS at the same commit, applies that patch, builds only the SMP HAL
+(`halmp.dll`) with RosBE,
+replaces `C:\ReactOS\system32\hal.dll` in the installed disk through mtools,
+and boots the disk at 3 GiB and 8 GiB on the same IDE controller. That job is
+expected to pass.

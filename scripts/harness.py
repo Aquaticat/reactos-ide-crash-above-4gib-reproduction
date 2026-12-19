@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Install ReactOS unattended on an IDE disk, then check desktop boots at 3 and 8 GiB.
+r"""Install ReactOS unattended on an IDE disk, then check desktop boots at 3 and 8 GiB.
 
 install: boot the pinned ReactOS boot CD at 2 GiB with -no-reboot, wait for
          setup to finish and request its reboot, then replace C:\freeldr.ini
-         with a /NODEBUG menu through mtools.
+         with a /NODEBUG menu through mtools. With --patched-hal, also replace
+         C:\ReactOS\system32\hal.dll with the built HAL.
 boot:    boot a fresh overlay of that installed disk at the requested memory
          size, take one screenshot after the settle time, and assert that the
          OCR text contains the ReactOS desktop version watermark.
@@ -198,7 +199,11 @@ def base_qemu_args(memory_mib: int) -> list[str]:
     ]
 
 
-def patch_installed_loader(work: pathlib.Path, installed: pathlib.Path) -> None:
+def patch_installed_loader(
+    work: pathlib.Path,
+    installed: pathlib.Path,
+    patched_hal: pathlib.Path | None = None,
+) -> None:
     raw = work / "installed.raw"
     fixed = work / "installed-fixed.qcow2"
     menu = work / "installed-loader-menu.ini"
@@ -258,6 +263,46 @@ def patch_installed_loader(work: pathlib.Path, installed: pathlib.Path) -> None:
     print(check.stdout, flush=True)
     if "/NODEBUG" not in check.stdout:
         raise RuntimeError("mtype did not read back the /NODEBUG menu after mcopy")
+    if patched_hal is not None:
+        run(
+            [
+                "mattrib",
+                "-i",
+                target,
+                "-r",
+                "-h",
+                "-s",
+                "::/ReactOS/system32/hal.dll",
+            ],
+            check=False,
+            text=True,
+        )
+        run(
+            [
+                "mcopy",
+                "-o",
+                "-i",
+                target,
+                str(patched_hal),
+                "::/ReactOS/system32/hal.dll",
+            ]
+        )
+        hal_check = subprocess.run(
+            [
+                "mtype",
+                "-i",
+                target,
+                "::/ReactOS/system32/hal.dll",
+            ],
+            capture_output=True,
+            check=False,
+        )
+        if hal_check.returncode != 0 or hal_check.stdout != patched_hal.read_bytes():
+            raise RuntimeError("mtype did not read back the patched HAL after mcopy")
+        print(
+            "install: replaced C:\\ReactOS\\system32\\hal.dll with the patched HAL",
+            flush=True,
+        )
     run(
         [
             "qemu-img",
@@ -317,7 +362,8 @@ def command_install(args: argparse.Namespace) -> int:
     if code != 0:
         print(f"install: QEMU exited with status {code}", file=sys.stderr)
         return 2
-    patch_installed_loader(work, installed)
+    patched_hal = pathlib.Path(args.patched_hal).resolve() if args.patched_hal else None
+    patch_installed_loader(work, installed, patched_hal)
     print("install: unattended setup completed", flush=True)
     return 0
 
@@ -395,6 +441,7 @@ def main() -> int:
     install.add_argument("--work", required=True)
     install.add_argument("--boot-iso", required=True)
     install.add_argument("--timeout", type=int, default=300)
+    install.add_argument("--patched-hal")
     install.set_defaults(func=command_install)
 
     boot = sub.add_parser("boot")

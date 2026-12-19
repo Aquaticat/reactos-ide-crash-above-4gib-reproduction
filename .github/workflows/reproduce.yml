@@ -84,3 +84,115 @@ jobs:
           name: screens
           path: work/*-screen.ppm
           if-no-files-found: ignore
+
+  patched-hal:
+    name: ReactOS IDE disk above 4 GiB with patched HAL (expected pass)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get RosBE build specifics
+        id: get_rosbe_spec
+        run: |
+          echo "march-sha=$(gcc -march=native -Q --help=target | sha1sum | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          echo "git-sha=$(git ls-remote https://github.com/zefklop/RosBE.git | grep unix_amd64 | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          wget https://gist.githubusercontent.com/zefklop/b2d6a0b470c70183e93d5285a03f5899/raw/build_rosbe_ci.sh
+          sed -i '/gcc-8.4.0\/gcc-8.4.0.tar.xz/c\wget https://ftpmirror.gnu.org/gcc/gcc-8.4.0/gcc-8.4.0.tar.xz || wget -L https://web.archive.org/web/2025if_/https://ftpmirror.gnu.org/gcc/gcc-8.4.0/gcc-8.4.0.tar.xz' ./build_rosbe_ci.sh
+          sed -i '/mingw-w64-v6.0.0.tar.bz2\/download/c\wget -O mingw-w64-v6.0.0.tar.bz2 https://sourceforge.net/projects/mingw-w64/files/mingw-w64/mingw-w64-release/mingw-w64-v6.0.0.tar.bz2/download && bzip2 -t mingw-w64-v6.0.0.tar.bz2 || (wget -O - https://github.com/mingw-w64/mingw-w64/archive/refs/tags/v6.0.0.tar.gz | tar -xz && mv mingw-w64-6.0.0 mingw-w64-v6.0.0 && tar -cjf mingw-w64-v6.0.0.tar.bz2 mingw-w64-v6.0.0 && rm -rf mingw-w64-v6.0.0)' ./build_rosbe_ci.sh
+
+      - name: Cache RosBE
+        id: get_rosbe
+        uses: actions/cache@v5
+        with:
+          path: RosBE-CI
+          key: RosBE-CI-${{ runner.os }}-${{ steps.get_rosbe_spec.outputs.march-sha }}-${{ steps.get_rosbe_spec.outputs.git-sha }}-${{ hashFiles('./build_rosbe_ci.sh') }}
+
+      - name: Build RosBE
+        if: ${{ steps.get_rosbe.outputs.cache-hit != 'true' }}
+        run: |
+          chmod +x build_rosbe_ci.sh
+          ./build_rosbe_ci.sh "$PWD/RosBE-CI"
+          test -x "$PWD/RosBE-CI/RosBE.sh"
+
+      - name: Fetch ReactOS source and apply the HAL patch
+        run: |
+          git init reactos
+          git -C reactos remote add origin https://github.com/reactos/reactos.git
+          git -C reactos fetch --depth 1 origin a9f9b6b3564265852255ed984eca1db303a785bb
+          git -C reactos checkout FETCH_HEAD
+          git -C reactos apply "$PWD/reactos-hal-above-4gib.patch"
+
+      - name: Build the patched SMP HAL (halmp.dll)
+        run: |
+          set -o pipefail
+          mkdir -p work
+          echo "cmake -S $PWD/reactos -B $PWD/build -G Ninja -DCMAKE_TOOLCHAIN_FILE:FILEPATH=toolchain-gcc.cmake -DARCH:STRING=amd64 -DCMAKE_BUILD_TYPE=Debug -DENABLE_CCACHE=0" | ./RosBE-CI/RosBE.sh . 0 amd64
+          echo "cmake --build $PWD/build --target halmp -- -j $(nproc)" | ./RosBE-CI/RosBE.sh . 0 amd64
+          cp build/hal/halx86/halmp.dll work/halmp-patched.dll
+
+      - name: Enable /dev/kvm
+        run: |
+          sudo modprobe kvm 2>/dev/null || true
+          sudo modprobe kvm_intel 2>/dev/null || sudo modprobe kvm_amd 2>/dev/null || true
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          for attempt in $(seq 1 10); do
+            [ -r /dev/kvm ] && [ -w /dev/kvm ] && break
+            sleep 1
+          done
+          test -r /dev/kvm && test -w /dev/kvm
+
+      - name: Install media tools on the runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libarchive-tools
+
+      - name: Build the QEMU 11 container image
+        run: |
+          docker build -t reactos-repro .
+          docker run --rm reactos-repro qemu-system-x86_64 --version
+
+      - name: Download and verify the pinned ReactOS nightly
+        run: |
+          curl -fsSL "$BOOTCD_URL" -o work/bootcd.7z
+          echo "$BOOTCD_SHA256  work/bootcd.7z" | sha256sum -c -
+          bsdtar -xf work/bootcd.7z -C work
+          ls -l work/*.iso
+
+      - name: Prepare the unattended install media
+        run: |
+          ISO=$(find work -maxdepth 1 -name 'reactos-*.iso' -print -quit)
+          test -n "$ISO"
+          mkdir -p work/orig
+          bsdtar -xf "$ISO" -C work/orig freeldr.ini amd64/unattend.inf
+          python3 scripts/patch_iso.py "$ISO" work/orig
+
+      - name: Install ReactOS on an IDE disk at 2 GiB with the patched HAL
+        run: |
+          ISO=$(find work -maxdepth 1 -name 'reactos-*.iso' -print -quit)
+          test -n "$ISO"
+          docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
+            reactos-repro python3 scripts/harness.py install --work work \
+            --boot-iso "$ISO" --timeout 300 --patched-hal work/halmp-patched.dll
+
+      - name: Control - boot the patched disk at 3 GiB and assert its desktop appears
+        run: |
+          docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
+            reactos-repro python3 scripts/harness.py boot --work work \
+            --memory-mib 3072 --name patched-control --timeout 90
+
+      - name: Assert the patched disk reaches the desktop at 8 GiB
+        run: |
+          docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
+            reactos-repro python3 scripts/harness.py boot --work work \
+            --memory-mib 8192 --name patched-high-memory --timeout 90
+
+      - name: Save the failed guest's screen
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: patched-screens
+          path: work/*-screen.ppm
+          if-no-files-found: ignore
