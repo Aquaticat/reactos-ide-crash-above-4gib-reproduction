@@ -208,12 +208,6 @@ def base_qemu_args(memory_mib: int) -> list[str]:
         "none",
         "-nic",
         "user,model=virtio-net-pci",
-        "-device",
-        "piix3-usb-uhci,id=usb1",
-        "-device",
-        "usb-tablet,bus=usb1.0",
-        "-device",
-        "virtio-serial-pci,id=vserial0",
         "-vga",
         "std",
         "-display",
@@ -246,6 +240,7 @@ def command_install(args: argparse.Namespace) -> int:
         ),
         "-boot",
         "order=c,once=d",
+        "-no-reboot",
         "-qmp",
         f"tcp:127.0.0.1:{qmp_port},server=on,wait=off",
     ]
@@ -270,6 +265,49 @@ def command_install(args: argparse.Namespace) -> int:
         print(f"install: QEMU exited with status {code}", file=sys.stderr)
         return 2
     print("install: unattended setup completed and shut the guest down", flush=True)
+    return 0
+
+
+def command_first_logon(args: argparse.Namespace) -> int:
+    work = pathlib.Path(args.work).resolve()
+    installed = (work / "installed.qcow2").resolve()
+    if not installed.exists():
+        print(f"first-logon: {installed} is missing", file=sys.stderr)
+        return 2
+    qmp_port = pick_qmp_port()
+    screen_path = work / "first-logon-screen.ppm"
+    log_path = work / "first-logon-qemu.log"
+
+    qemu_args = base_qemu_args(2048) + [
+        "-drive",
+        f"file={installed},format=qcow2,if=ide,index=0",
+        "-drive",
+        f"file={pathlib.Path(args.first_logon_iso).resolve()},media=cdrom,readonly=on,if=ide,index=3",
+        "-boot",
+        "order=c",
+        "-no-reboot",
+        "-qmp",
+        f"tcp:127.0.0.1:{qmp_port},server=on,wait=off",
+    ]
+
+    status, code = run_qemu(
+        qemu_args,
+        work_dir=work,
+        qmp_host="127.0.0.1",
+        qmp_port=qmp_port,
+        screen_path=screen_path,
+        log_path=log_path,
+        timeout=args.timeout,
+        guest_name="first-logon",
+    )
+    if status != "exited" or code != 0:
+        print(
+            f"first-logon: guest did not complete its first logon and shut down "
+            f"(status={status}, qemu exit={code})",
+            file=sys.stderr,
+        )
+        return 1
+    print("first-logon: guest completed its first logon and shut itself down", flush=True)
     return 0
 
 
@@ -349,6 +387,12 @@ def main() -> int:
     install.add_argument("--first-logon-iso")
     install.add_argument("--timeout", type=int, default=900)
     install.set_defaults(func=command_install)
+
+    first_logon = sub.add_parser("first-logon")
+    first_logon.add_argument("--work", required=True)
+    first_logon.add_argument("--first-logon-iso", required=True)
+    first_logon.add_argument("--timeout", type=int, default=300)
+    first_logon.set_defaults(func=command_first_logon)
 
     boot = sub.add_parser("boot")
     boot.add_argument("--work", required=True)
