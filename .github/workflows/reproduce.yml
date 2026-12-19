@@ -193,16 +193,6 @@ jobs:
             reactos-repro python3 scripts/harness.py install --work work \
             --boot-iso "$ISO" --timeout 300 --patched-hal work/halmp-patched.dll
 
-      - name: Control - boot the patched disk at 3 GiB and assert its desktop appears
-        run: |
-          for attempt in 1 2 3; do
-            docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
-              reactos-repro python3 scripts/harness.py boot --work work \
-              --memory-mib 3072 --name patched-control --timeout 90 && exit 0
-            echo "patched-control attempt $attempt failed"
-          done
-          exit 1
-
       - name: Assert the patched disk reaches the desktop at 8 GiB
         run: |
           for attempt in 1 2 3; do

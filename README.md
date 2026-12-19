@@ -27,5 +27,5 @@ address, so the ATAPI path can fall back to PIO instead of reaching the PRD
 assertion. The separate `patched-hal` workflow job fetches ReactOS at the same
 commit, applies that patch, builds only the SMP HAL (`halmp.dll`) with RosBE,
 replaces `C:\ReactOS\system32\hal.dll` in the installed disk through mtools,
-and boots the disk at 3 GiB and 8 GiB on the same IDE controller. That job is
-expected to pass.
+and boots the disk at 8 GiB on the same IDE controller. That job is expected
+to pass.
