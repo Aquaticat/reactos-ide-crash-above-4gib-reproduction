@@ -2,7 +2,7 @@
 Signature="$Windows NT$"
 Class=System
 ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
-Provider=Repro
+Provider=%Repro%
 DriverVer=12/19/2026,1.0.0.0
 
 [Manufacturer]

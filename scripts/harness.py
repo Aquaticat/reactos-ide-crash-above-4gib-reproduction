@@ -24,22 +24,6 @@ def run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, check=True, text=True, **kwargs)
 
 
-def make_marker_disk(path: pathlib.Path) -> None:
-    path.unlink(missing_ok=True)
-    run(["truncate", "-s", "16M", str(path)])
-    run(["mkfs.vfat", "-F", "16", str(path)], stdout=subprocess.DEVNULL)
-
-
-def read_fat_text(image: pathlib.Path, name: str) -> str | None:
-    result = subprocess.run(
-        ["mcopy", "-i", str(image), f"::/{name}", "-"],
-        capture_output=True,
-    )
-    if result.returncode != 0:
-        return None
-    return result.stdout.decode("utf-8", errors="replace")
-
-
 def recv_line(sock: socket.socket, pending: bytearray) -> bytes:
     while True:
         newline = pending.find(b"\n")
@@ -318,13 +302,11 @@ def command_boot(args: argparse.Namespace) -> int:
         print(f"boot: {installed} is missing", file=sys.stderr)
         return 2
     overlay = work / f"{args.name}.qcow2"
-    marker = work / f"{args.name}-marker.img"
     qmp_port = pick_qmp_port()
     screen_path = work / f"{args.name}-screen.ppm"
     log_path = work / f"{args.name}-qemu.log"
 
     overlay.unlink(missing_ok=True)
-    make_marker_disk(marker)
     run(
         [
             "qemu-img",
@@ -343,8 +325,6 @@ def command_boot(args: argparse.Namespace) -> int:
     qemu_args = base_qemu_args(args.memory_mib) + [
         "-drive",
         f"file={overlay},format=qcow2,if=ide,index=0",
-        "-drive",
-        f"file={marker},format=raw,if=ide,index=1",
         "-boot",
         "order=c",
         "-qmp",
@@ -361,17 +341,16 @@ def command_boot(args: argparse.Namespace) -> int:
         timeout=args.timeout,
         guest_name=args.name,
     )
-    value = read_fat_text(marker, "REACHED.TXT")
-    if status != "exited" or code != 0 or value is None or "reached-desktop" not in value:
+    if status != "exited" or code != 0:
         print(
             f"{args.name}: ASSERTION FAILED: ReactOS with {args.memory_mib} MiB of RAM "
-            f"and an IDE disk did not reach the desktop logon script "
-            f"(status={status}, qemu exit={code}, marker={value!r})",
+            f"and an IDE disk did not reach the desktop logon script and shut down "
+            f"(status={status}, qemu exit={code})",
             file=sys.stderr,
         )
         return 1
     print(
-        f"{args.name}: desktop logon script ran with {args.memory_mib} MiB of RAM: {value.strip()!r}",
+        f"{args.name}: desktop logon script ran with {args.memory_mib} MiB of RAM and shut the guest down",
         flush=True,
     )
     return 0

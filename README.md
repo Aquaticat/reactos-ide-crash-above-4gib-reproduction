@@ -9,8 +9,8 @@ It downloads the pinned ReactOS nightly `0.4.17-dev-1443-ga9f9b6b`
 and unattended answers, installs ReactOS on an IDE disk at 3 GiB, and then boots
 that installed disk twice:
 
-- The control boots with 3 GiB of RAM and expects the logon script to write a
-  marker and shut the guest down.
+- The control boots with 3 GiB of RAM and expects the logon script to shut the
+  guest down from the desktop.
 - The high-memory boot uses 8 GiB of RAM and asserts the same behaviour. It
   fails because the guest stops on the 32-bit IDE PRD assertion instead of
   reaching the desktop.
