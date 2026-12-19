@@ -165,6 +165,14 @@ def run_qemu(
                         print(f"{guest_name}: QEMU log:", flush=True)
                         print(log_path.read_text(encoding="utf-8", errors="replace"), flush=True)
                         return "crashed", None
+                    if text:
+                        snippet = " | ".join(
+                            line.strip() for line in text.splitlines() if line.strip()
+                        )[:240]
+                        print(
+                            f"{guest_name}: t={int(now - started)}s screen: {snippet}",
+                            flush=True,
+                        )
             time.sleep(1)
 
         print(
