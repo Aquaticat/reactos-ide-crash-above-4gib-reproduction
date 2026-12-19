@@ -32,12 +32,15 @@ jobs:
           done
           test -r /dev/kvm && test -w /dev/kvm
 
-      - name: Install QEMU and media tools
+      - name: Install media tools on the runner
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            qemu-system-x86 qemu-utils libarchive-tools genisoimage \
-            dosfstools mtools tesseract-ocr
+          sudo apt-get install -y --no-install-recommends libarchive-tools genisoimage
+
+      - name: Build the QEMU 11 container image
+        run: |
+          docker build -t reactos-repro .
+          docker run --rm reactos-repro qemu-system-x86_64 --version
 
       - name: Download and verify the pinned ReactOS nightly
         run: |
@@ -60,19 +63,24 @@ jobs:
           genisoimage -quiet -o work/firstlogon.iso -V ROSFIRST -iso-level 1 \
             -input-charset default work/firstlogon
 
-      - name: Install ReactOS unattended on an IDE disk at 3 GiB
+      - name: Install ReactOS unattended on an IDE disk at 2 GiB
         run: |
           ISO=$(find work -maxdepth 1 -name 'reactos-*.iso' -print -quit)
-          python3 scripts/harness.py install --work work --boot-iso "$ISO" \
-            --first-logon-iso work/firstlogon.iso --timeout 480
+          docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
+            reactos-repro python3 scripts/harness.py install --work work \
+            --boot-iso "$ISO" --first-logon-iso work/firstlogon.iso --timeout 480
 
       - name: Control - boot the same IDE disk at 3 GiB and wait for the desktop logon script
         run: |
-          python3 scripts/harness.py boot --work work --memory-mib 3072 --name control --timeout 300
+          docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
+            reactos-repro python3 scripts/harness.py boot --work work \
+            --memory-mib 3072 --name control --timeout 300
 
       - name: Assert the same IDE disk reaches the desktop at 8 GiB
         run: |
-          python3 scripts/harness.py boot --work work --memory-mib 8192 --name high-memory --timeout 240
+          docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
+            reactos-repro python3 scripts/harness.py boot --work work \
+            --memory-mib 8192 --name high-memory --timeout 240
 
       - name: Save the failed guest's screen
         if: failure()
