@@ -106,11 +106,16 @@ jobs:
         uses: actions/cache@v5
         with:
           path: RosBE-CI
-          key: RosBE-CI-${{ runner.os }}-${{ steps.get_rosbe_spec.outputs.march-sha }}-${{ steps.get_rosbe_spec.outputs.git-sha }}-${{ hashFiles('./build_rosbe_ci.sh') }}
+          key: RosBE-CI-${{ runner.os }}-${{ steps.get_rosbe_spec.outputs.git-sha }}-${{ hashFiles('./build_rosbe_ci.sh') }}
+          restore-keys: |
+            RosBE-CI-${{ runner.os }}-
 
       - name: Build RosBE
-        if: ${{ steps.get_rosbe.outputs.cache-hit != 'true' }}
         run: |
+          if [ -x "$PWD/RosBE-CI/RosBE.sh" ]; then
+            echo "Using restored RosBE"
+            exit 0
+          fi
           chmod +x build_rosbe_ci.sh
           ./build_rosbe_ci.sh "$PWD/RosBE-CI"
           test -x "$PWD/RosBE-CI/RosBE.sh"
@@ -120,7 +125,7 @@ jobs:
         uses: actions/cache/save@v5
         with:
           path: RosBE-CI
-          key: RosBE-CI-${{ runner.os }}-${{ steps.get_rosbe_spec.outputs.march-sha }}-${{ steps.get_rosbe_spec.outputs.git-sha }}-${{ hashFiles('./build_rosbe_ci.sh') }}
+          key: RosBE-CI-${{ runner.os }}-${{ steps.get_rosbe_spec.outputs.git-sha }}-${{ hashFiles('./build_rosbe_ci.sh') }}
 
       - name: Fetch ReactOS source and apply the HAL patch
         run: |
