@@ -53,10 +53,24 @@ def recv_line(sock: socket.socket, pending: bytearray) -> bytes:
         pending.extend(chunk)
 
 
-def qmp_command(sock_path: pathlib.Path, command: dict) -> None:
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+def pick_qmp_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def qmp_command(host: str, port: int, command: dict) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.settimeout(10)
-        sock.connect(str(sock_path))
+        deadline = time.monotonic() + 15
+        while True:
+            try:
+                sock.connect((host, port))
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.2)
         pending = bytearray()
         recv_line(sock, pending)  # greeting
         sock.sendall(b'{"execute":"qmp_capabilities"}\r\n')
@@ -73,10 +87,11 @@ def qmp_command(sock_path: pathlib.Path, command: dict) -> None:
                 return
 
 
-def screendump(sock_path: pathlib.Path, out_path: pathlib.Path) -> bool:
+def screendump(host: str, port: int, out_path: pathlib.Path) -> bool:
     try:
         qmp_command(
-            sock_path,
+            host,
+            port,
             {"execute": "screendump", "arguments": {"filename": str(out_path)}},
         )
         return True
@@ -100,13 +115,13 @@ def run_qemu(
     args: list[str],
     *,
     work_dir: pathlib.Path,
-    qmp_sock: pathlib.Path,
+    qmp_host: str,
+    qmp_port: int,
     screen_path: pathlib.Path,
     log_path: pathlib.Path,
     timeout: int,
     guest_name: str,
 ) -> tuple[bool, int | None]:
-    qmp_sock.unlink(missing_ok=True)
     screen_path.unlink(missing_ok=True)
     with log_path.open("w", encoding="utf-8") as log:
         proc = subprocess.Popen(
@@ -130,7 +145,7 @@ def run_qemu(
             f"{guest_name}: QEMU still running after {timeout} s; capturing the guest screen",
             flush=True,
         )
-        if screendump(qmp_sock, screen_path):
+        if screendump(qmp_host, qmp_port, screen_path):
             print(f"{guest_name}: screen saved to {screen_path}", flush=True)
             text = ocr(screen_path)
             if text:
@@ -171,7 +186,7 @@ def command_install(args: argparse.Namespace) -> int:
     work = pathlib.Path(args.work).resolve()
     installed = work / "installed.qcow2"
     marker = work / "install-marker.img"
-    qmp_sock = work / "qmp-install.sock"
+    qmp_port = pick_qmp_port()
     screen_path = work / "install-screen.ppm"
     log_path = work / "install-qemu.log"
 
@@ -191,13 +206,14 @@ def command_install(args: argparse.Namespace) -> int:
         "-boot",
         "order=c,once=d",
         "-qmp",
-        f"unix:{qmp_sock.name},server=on,wait=off",
+        f"tcp:127.0.0.1:{qmp_port},server=on,wait=off",
     ]
 
     timed_out, code = run_qemu(
         qemu_args,
         work_dir=work,
-        qmp_sock=qmp_sock,
+        qmp_host="127.0.0.1",
+        qmp_port=qmp_port,
         screen_path=screen_path,
         log_path=log_path,
         timeout=args.timeout,
@@ -228,7 +244,7 @@ def command_boot(args: argparse.Namespace) -> int:
         return 2
     overlay = work / f"{args.name}.qcow2"
     marker = work / f"{args.name}-marker.img"
-    qmp_sock = work / f"qmp-{args.name}.sock"
+    qmp_port = pick_qmp_port()
     screen_path = work / f"{args.name}-screen.ppm"
     log_path = work / f"{args.name}-qemu.log"
 
@@ -257,13 +273,14 @@ def command_boot(args: argparse.Namespace) -> int:
         "-boot",
         "order=c",
         "-qmp",
-        f"unix:{qmp_sock.name},server=on,wait=off",
+        f"tcp:127.0.0.1:{qmp_port},server=on,wait=off",
     ]
 
     timed_out, code = run_qemu(
         qemu_args,
         work_dir=work,
-        qmp_sock=qmp_sock,
+        qmp_host="127.0.0.1",
+        qmp_port=qmp_port,
         screen_path=screen_path,
         log_path=log_path,
         timeout=args.timeout,
