@@ -248,6 +248,16 @@ def patch_installed_loader(work: pathlib.Path, installed: pathlib.Path) -> None:
         text=True,
     )
     run(["mcopy", "-o", "-i", target, str(menu), "::/FREELDR.INI"])
+    check = subprocess.run(
+        ["mtype", "-i", target, "::/FREELDR.INI"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    print("install: C:\\freeldr.ini after patch:", flush=True)
+    print(check.stdout, flush=True)
+    if "/NODEBUG" not in check.stdout:
+        raise RuntimeError("mtype did not read back the /NODEBUG menu after mcopy")
     run(
         [
             "qemu-img",
