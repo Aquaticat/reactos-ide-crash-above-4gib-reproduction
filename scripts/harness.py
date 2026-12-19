@@ -181,7 +181,7 @@ def base_qemu_args(memory_mib: int) -> list[str]:
         "qemu-system-x86_64",
         "-nodefaults",
         "-machine",
-        "pc,accel=kvm",
+        "pc,accel=tcg",
         "-cpu",
         "Nehalem",
         "-smp",
@@ -429,7 +429,7 @@ def command_boot(args: argparse.Namespace) -> int:
             try:
                 from capture_serial import capture
 
-                capture(work, installed, args.memory_mib, args.name, "Nehalem", 75)
+                capture(work, installed, args.memory_mib, args.name, "Nehalem", 180)
             except Exception as exc:  # noqa: BLE001 - diagnostic path
                 print(f"{args.name}: serial capture failed: {exc}", file=sys.stderr)
         return 1

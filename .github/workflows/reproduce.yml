@@ -72,7 +72,7 @@ jobs:
           for attempt in 1 2 3; do
             docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
               reactos-repro python3 scripts/harness.py boot --work work \
-              --memory-mib 3072 --name control --timeout 90 && exit 0
+              --memory-mib 3072 --name control --timeout 180 && exit 0
             echo "control attempt $attempt failed"
           done
           exit 1
@@ -81,7 +81,7 @@ jobs:
         run: |
           docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
             reactos-repro python3 scripts/harness.py boot --work work \
-            --memory-mib 8192 --name high-memory --timeout 90
+            --memory-mib 8192 --name high-memory --timeout 180
 
       - name: Save the failed guest's screen
         if: failure()
@@ -204,7 +204,7 @@ jobs:
           for attempt in 1 2 3; do
             docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
               reactos-repro python3 scripts/harness.py boot --work work \
-              --memory-mib 8192 --name patched-high-memory --timeout 90 && exit 0
+              --memory-mib 8192 --name patched-high-memory --timeout 180 && exit 0
             echo "patched-high-memory attempt $attempt failed"
           done
           exit 1

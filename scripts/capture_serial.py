@@ -137,7 +137,7 @@ def capture(
         "qemu-system-x86_64",
         "-nodefaults",
         "-machine",
-        "pc,accel=kvm",
+        "pc,accel=tcg",
         "-cpu",
         cpu,
         "-smp",
