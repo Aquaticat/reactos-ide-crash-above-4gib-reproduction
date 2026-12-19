@@ -7,5 +7,5 @@ RUN if ! grep -qw landlock /sys/kernel/security/lsm 2>/dev/null; then \
     fi
 
 RUN pacman -Syu --noconfirm --needed \
-      qemu-system-x86 qemu-img python mtools dosfstools \
+      qemu-system-x86 qemu-img python mtools \
       tesseract tesseract-data-eng

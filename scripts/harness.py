@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Drive an unattended ReactOS install and boot it on an IDE disk under QEMU/KVM.
+"""Install ReactOS unattended on an IDE disk, then check desktop boots at 3 and 8 GiB.
 
-install: create an empty IDE disk and a first-logon CD, install ReactOS
-         unattended at 3 GiB, and verify the first-logon command ran.
+install: boot the pinned ReactOS boot CD at 2 GiB with -no-reboot, wait for
+         setup to finish and request its reboot, then replace C:\freeldr.ini
+         with a /NODEBUG menu through mtools.
 boot:    boot a fresh overlay of that installed disk at the requested memory
-         size and assert that the logon script writes a marker to a second FAT
-         disk and shuts the guest down.
+         size, take one screenshot after the settle time, and assert that the
+         OCR text contains the ReactOS desktop version watermark.
 """
 from __future__ import annotations
 
@@ -17,6 +18,29 @@ import socket
 import subprocess
 import sys
 import time
+
+CRLF = "\r\n"
+
+INSTALLED_LOADER_MENU = CRLF.join(
+    [
+        "[FREELOADER]",
+        "DefaultOS=ReactOS",
+        "TimeOut=0",
+        "",
+        "[Display]",
+        "TitleText=ReactOS",
+        "MinimalUI=Yes",
+        "",
+        "[Operating Systems]",
+        'ReactOS="ReactOS"',
+        "",
+        "[ReactOS]",
+        "BootType=Windows2003",
+        "SystemPath=multi(0)disk(0)rdisk(0)partition(1)\\ReactOS",
+        "Options=/FASTDETECT /NODEBUG",
+        "",
+    ]
+)
 
 
 def run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
@@ -114,7 +138,7 @@ def run_qemu(
     log_path: pathlib.Path,
     timeout: int,
     guest_name: str,
-) -> tuple[str, int | None]:
+) -> tuple[str, int | None, str]:
     screen_path.unlink(missing_ok=True)
     with log_path.open("w", encoding="utf-8") as log:
         proc = subprocess.Popen(
@@ -128,7 +152,7 @@ def run_qemu(
         while True:
             code = proc.poll()
             if code is not None:
-                return "exited", code
+                return "exited", code, ""
             if time.monotonic() >= deadline:
                 break
             time.sleep(1)
@@ -137,17 +161,18 @@ def run_qemu(
             f"{guest_name}: QEMU still running after {timeout} s; capturing the guest screen",
             flush=True,
         )
+        screen_text = ""
         if screendump(qmp_host, qmp_port, screen_path):
             print(f"{guest_name}: screen saved to {screen_path}", flush=True)
-            text = ocr(screen_path)
-            if text:
+            screen_text = ocr(screen_path)
+            if screen_text:
                 print(f"{guest_name}: screen text:", flush=True)
-                print(text, flush=True)
+                print(screen_text, flush=True)
         stop_guest(proc)
         log.flush()
         print(f"{guest_name}: QEMU log:", flush=True)
         print(log_path.read_text(encoding="utf-8", errors="replace"), flush=True)
-        return "timeout", proc.returncode
+        return "timeout", proc.returncode, screen_text
 
 
 def base_qemu_args(memory_mib: int) -> list[str]:
@@ -173,6 +198,74 @@ def base_qemu_args(memory_mib: int) -> list[str]:
     ]
 
 
+def patch_installed_loader(work: pathlib.Path, installed: pathlib.Path) -> None:
+    raw = work / "installed.raw"
+    fixed = work / "installed-fixed.qcow2"
+    menu = work / "installed-loader-menu.ini"
+    for path in (raw, fixed):
+        path.unlink(missing_ok=True)
+
+    run(
+        [
+            "qemu-img",
+            "convert",
+            "-f",
+            "qcow2",
+            "-O",
+            "raw",
+            "-S",
+            "4k",
+            str(installed),
+            str(raw),
+        ]
+    )
+    with raw.open("rb") as handle:
+        mbr = handle.read(512)
+    if len(mbr) != 512 or mbr[510:512] != b"\x55\xaa":
+        raise RuntimeError("installed disk has no MBR signature")
+
+    partition_offset = None
+    for index in range(4):
+        entry = 446 + index * 16
+        partition_type = mbr[entry + 4]
+        start_lba = int.from_bytes(mbr[entry + 8 : entry + 12], "little")
+        sectors = int.from_bytes(mbr[entry + 12 : entry + 16], "little")
+        if partition_type != 0 and start_lba > 0 and sectors > 0:
+            partition_offset = start_lba * 512
+            print(
+                f"install: partition {index} starts at byte {partition_offset} ({sectors} sectors)",
+                flush=True,
+            )
+            break
+    if partition_offset is None:
+        raise RuntimeError("installed disk has no partition in its MBR")
+
+    menu.write_bytes(INSTALLED_LOADER_MENU.encode("ascii"))
+    target = f"{raw}@@{partition_offset}"
+    subprocess.run(
+        ["mattrib", "-i", target, "-r", "-h", "-s", "::/FREELDR.INI"],
+        check=False,
+        text=True,
+    )
+    run(["mcopy", "-o", "-i", target, str(menu), "::/FREELDR.INI"])
+    run(
+        [
+            "qemu-img",
+            "convert",
+            "-f",
+            "raw",
+            "-O",
+            "qcow2",
+            str(raw),
+            str(fixed),
+        ]
+    )
+    fixed.replace(installed)
+    raw.unlink(missing_ok=True)
+    menu.unlink(missing_ok=True)
+    print("install: replaced C:\\freeldr.ini with the /NODEBUG menu", flush=True)
+
+
 def command_install(args: argparse.Namespace) -> int:
     work = pathlib.Path(args.work).resolve()
     installed = work / "installed.qcow2"
@@ -188,14 +281,6 @@ def command_install(args: argparse.Namespace) -> int:
         f"file={installed},format=qcow2,if=ide,index=0",
         "-drive",
         f"file={pathlib.Path(args.boot_iso).resolve()},media=cdrom,readonly=on,if=ide,index=2",
-        *(
-            []
-            if args.first_logon_iso is None
-            else [
-                "-drive",
-                f"file={pathlib.Path(args.first_logon_iso).resolve()},media=cdrom,readonly=on,if=ide,index=3",
-            ]
-        ),
         "-boot",
         "order=c,once=d",
         "-no-reboot",
@@ -203,7 +288,7 @@ def command_install(args: argparse.Namespace) -> int:
         f"tcp:127.0.0.1:{qmp_port},server=on,wait=off",
     ]
 
-    status, code = run_qemu(
+    status, code, _ = run_qemu(
         qemu_args,
         work_dir=work,
         qmp_host="127.0.0.1",
@@ -215,57 +300,15 @@ def command_install(args: argparse.Namespace) -> int:
     )
     if status != "exited":
         print(
-            f"install: guest did not shut down after unattended setup ({status})",
+            f"install: guest did not finish unattended setup ({status})",
             file=sys.stderr,
         )
         return 1
     if code != 0:
         print(f"install: QEMU exited with status {code}", file=sys.stderr)
         return 2
-    print("install: unattended setup completed and shut the guest down", flush=True)
-    return 0
-
-
-def command_first_logon(args: argparse.Namespace) -> int:
-    work = pathlib.Path(args.work).resolve()
-    installed = (work / "installed.qcow2").resolve()
-    if not installed.exists():
-        print(f"first-logon: {installed} is missing", file=sys.stderr)
-        return 2
-    qmp_port = pick_qmp_port()
-    screen_path = work / "first-logon-screen.ppm"
-    log_path = work / "first-logon-qemu.log"
-
-    qemu_args = base_qemu_args(2048) + [
-        "-drive",
-        f"file={installed},format=qcow2,if=ide,index=0",
-        "-drive",
-        f"file={pathlib.Path(args.first_logon_iso).resolve()},media=cdrom,readonly=on,if=ide,index=3",
-        "-boot",
-        "order=c",
-        "-no-reboot",
-        "-qmp",
-        f"tcp:127.0.0.1:{qmp_port},server=on,wait=off",
-    ]
-
-    status, code = run_qemu(
-        qemu_args,
-        work_dir=work,
-        qmp_host="127.0.0.1",
-        qmp_port=qmp_port,
-        screen_path=screen_path,
-        log_path=log_path,
-        timeout=args.timeout,
-        guest_name="first-logon",
-    )
-    if status != "exited" or code != 0:
-        print(
-            f"first-logon: guest did not complete its first logon and shut down "
-            f"(status={status}, qemu exit={code})",
-            file=sys.stderr,
-        )
-        return 1
-    print("first-logon: guest completed its first logon and shut itself down", flush=True)
+    patch_installed_loader(work, installed)
+    print("install: unattended setup completed", flush=True)
     return 0
 
 
@@ -305,7 +348,7 @@ def command_boot(args: argparse.Namespace) -> int:
         f"tcp:127.0.0.1:{qmp_port},server=on,wait=off",
     ]
 
-    status, code = run_qemu(
+    status, code, text = run_qemu(
         qemu_args,
         work_dir=work,
         qmp_host="127.0.0.1",
@@ -315,16 +358,20 @@ def command_boot(args: argparse.Namespace) -> int:
         timeout=args.timeout,
         guest_name=args.name,
     )
-    if status != "exited" or code != 0:
+    desktop_reached = ("0.4.17" in text) or ("Reporting NT" in text)
+    if status != "timeout" or not desktop_reached:
+        snippet = " | ".join(
+            line.strip() for line in text.splitlines() if line.strip()
+        )[:300]
         print(
             f"{args.name}: ASSERTION FAILED: ReactOS with {args.memory_mib} MiB of RAM "
-            f"and an IDE disk did not reach the desktop logon script and shut down "
-            f"(status={status}, qemu exit={code})",
+            f"and an IDE disk did not show its desktop (status={status}, qemu exit={code}, "
+            f"screen text: {snippet!r})",
             file=sys.stderr,
         )
         return 1
     print(
-        f"{args.name}: desktop logon script ran with {args.memory_mib} MiB of RAM and shut the guest down",
+        f"{args.name}: desktop reached with {args.memory_mib} MiB of RAM and an IDE disk",
         flush=True,
     )
     return 0
@@ -337,21 +384,14 @@ def main() -> int:
     install = sub.add_parser("install")
     install.add_argument("--work", required=True)
     install.add_argument("--boot-iso", required=True)
-    install.add_argument("--first-logon-iso")
-    install.add_argument("--timeout", type=int, default=900)
+    install.add_argument("--timeout", type=int, default=300)
     install.set_defaults(func=command_install)
-
-    first_logon = sub.add_parser("first-logon")
-    first_logon.add_argument("--work", required=True)
-    first_logon.add_argument("--first-logon-iso", required=True)
-    first_logon.add_argument("--timeout", type=int, default=300)
-    first_logon.set_defaults(func=command_first_logon)
 
     boot = sub.add_parser("boot")
     boot.add_argument("--work", required=True)
     boot.add_argument("--memory-mib", type=int, required=True)
     boot.add_argument("--name", required=True)
-    boot.add_argument("--timeout", type=int, default=300)
+    boot.add_argument("--timeout", type=int, default=90)
     boot.set_defaults(func=command_boot)
 
     args = parser.parse_args()

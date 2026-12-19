@@ -35,7 +35,7 @@ jobs:
       - name: Install media tools on the runner
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libarchive-tools genisoimage
+          sudo apt-get install -y --no-install-recommends libarchive-tools
 
       - name: Build the QEMU 11 container image
         run: |
@@ -50,18 +50,13 @@ jobs:
           bsdtar -xf work/bootcd.7z -C work
           ls -l work/*.iso
 
-      - name: Prepare the unattended install and first-logon media
+      - name: Prepare the unattended install media
         run: |
           ISO=$(find work -maxdepth 1 -name 'reactos-*.iso' -print -quit)
           test -n "$ISO"
-          mkdir -p work/orig work/firstlogon
+          mkdir -p work/orig
           bsdtar -xf "$ISO" -C work/orig freeldr.ini amd64/unattend.inf
           python3 scripts/patch_iso.py "$ISO" work/orig
-          cp scripts/first-logon/ROSFIRST.CMD scripts/first-logon/ROSMARK.CMD \
-             scripts/first-logon/ROSFRE.INI scripts/first-logon/ROSQUIET.INF work/firstlogon/
-          sed -i 's/$/\r/' work/firstlogon/*.CMD work/firstlogon/*.INI
-          genisoimage -quiet -o work/firstlogon.iso -V ROSFIRST -iso-level 1 \
-            -input-charset default work/firstlogon
 
       - name: Install ReactOS unattended on an IDE disk at 2 GiB
         run: |
@@ -70,23 +65,17 @@ jobs:
             reactos-repro python3 scripts/harness.py install --work work \
             --boot-iso "$ISO" --timeout 300
 
-      - name: Boot the installed disk for its first logon at 2 GiB
-        run: |
-          docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
-            reactos-repro python3 scripts/harness.py first-logon --work work \
-            --first-logon-iso work/firstlogon.iso --timeout 120
-
-      - name: Control - boot the same IDE disk at 3 GiB and wait for the desktop logon script
+      - name: Control - boot the same IDE disk at 3 GiB and assert its desktop appears
         run: |
           docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
             reactos-repro python3 scripts/harness.py boot --work work \
-            --memory-mib 3072 --name control --timeout 120
+            --memory-mib 3072 --name control --timeout 90
 
       - name: Assert the same IDE disk reaches the desktop at 8 GiB
         run: |
           docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
             reactos-repro python3 scripts/harness.py boot --work work \
-            --memory-mib 8192 --name high-memory --timeout 120
+            --memory-mib 8192 --name high-memory --timeout 90
 
       - name: Save the failed guest's screen
         if: failure()
