@@ -1,0 +1,83 @@
+name: reproduce
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BOOTCD_URL: https://iso.reactos.org/bootcd/reactos-bootcd-0.4.17-dev-1443-ga9f9b6b-x64-msvc-win-dbg.7z
+  BOOTCD_SHA256: 40fb3edf4d69ee9723c1faab3bb288a98367a77f8a73076966a086646c0871c7
+
+jobs:
+  reproduce:
+    name: ReactOS IDE disk above 4 GiB (a red run means the bug reproduced)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable /dev/kvm
+        run: |
+          sudo modprobe kvm 2>/dev/null || true
+          sudo modprobe kvm_intel 2>/dev/null || sudo modprobe kvm_amd 2>/dev/null || true
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          for attempt in $(seq 1 10); do
+            [ -r /dev/kvm ] && [ -w /dev/kvm ] && break
+            sleep 1
+          done
+          test -r /dev/kvm && test -w /dev/kvm
+
+      - name: Install QEMU and media tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils libarchive-tools genisoimage \
+            dosfstools mtools tesseract-ocr
+
+      - name: Download and verify the pinned ReactOS nightly
+        run: |
+          mkdir -p work
+          curl -fsSL "$BOOTCD_URL" -o work/bootcd.7z
+          echo "$BOOTCD_SHA256  work/bootcd.7z" | sha256sum -c -
+          bsdtar -xf work/bootcd.7z -C work
+          ls -l work/*.iso
+
+      - name: Prepare the unattended install and first-logon media
+        run: |
+          ISO=$(find work -maxdepth 1 -name 'reactos-*.iso' -print -quit)
+          test -n "$ISO"
+          mkdir -p work/orig work/firstlogon
+          bsdtar -xf "$ISO" -C work/orig freeldr.ini amd64/unattend.inf
+          python3 scripts/patch_iso.py "$ISO" work/orig
+          cp scripts/first-logon/ROSFIRST.CMD scripts/first-logon/ROSMARK.CMD \
+             scripts/first-logon/ROSFRE.INI scripts/first-logon/ROSQUIET.INF work/firstlogon/
+          sed -i 's/$/\r/' work/firstlogon/*.CMD work/firstlogon/*.INI
+          genisoimage -quiet -o work/firstlogon.iso -V ROSFIRST -iso-level 1 \
+            -input-charset default work/firstlogon
+
+      - name: Install ReactOS unattended on an IDE disk at 3 GiB
+        run: |
+          ISO=$(find work -maxdepth 1 -name 'reactos-*.iso' -print -quit)
+          python3 scripts/harness.py install --work work --boot-iso "$ISO" \
+            --first-logon-iso work/firstlogon.iso
+
+      - name: Control - boot the same IDE disk at 3 GiB and wait for the desktop logon script
+        run: |
+          python3 scripts/harness.py boot --work work --memory-mib 3072 --name control --timeout 300
+
+      - name: Assert the same IDE disk reaches the desktop at 8 GiB
+        run: |
+          python3 scripts/harness.py boot --work work --memory-mib 8192 --name high-memory --timeout 240
+
+      - name: Save the failed guest's screen
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screens
+          path: work/*-screen.ppm
+          if-no-files-found: ignore
