@@ -74,19 +74,19 @@ jobs:
         run: |
           docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
             reactos-repro python3 scripts/harness.py first-logon --work work \
-            --first-logon-iso work/firstlogon.iso --timeout 300
+            --first-logon-iso work/firstlogon.iso --timeout 120
 
       - name: Control - boot the same IDE disk at 3 GiB and wait for the desktop logon script
         run: |
           docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
             reactos-repro python3 scripts/harness.py boot --work work \
-            --memory-mib 3072 --name control --timeout 300
+            --memory-mib 3072 --name control --timeout 120
 
       - name: Assert the same IDE disk reaches the desktop at 8 GiB
         run: |
           docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
             reactos-repro python3 scripts/harness.py boot --work work \
-            --memory-mib 8192 --name high-memory --timeout 240
+            --memory-mib 8192 --name high-memory --timeout 120
 
       - name: Save the failed guest's screen
         if: failure()

@@ -125,38 +125,12 @@ def run_qemu(
         )
         started = time.monotonic()
         deadline = started + timeout
-        next_scan = started + 10
         while True:
             code = proc.poll()
             if code is not None:
                 return "exited", code
-            now = time.monotonic()
-            if now >= deadline:
+            if time.monotonic() >= deadline:
                 break
-            if now >= next_scan:
-                next_scan = now + 10
-                if screendump(qmp_host, qmp_port, screen_path):
-                    text = ocr(screen_path)
-                    if "STOP:" in text or "shut down to prevent" in text:
-                        print(
-                            f"{guest_name}: guest stopped on a crash screen after {int(now - started)} s",
-                            flush=True,
-                        )
-                        print(f"{guest_name}: screen text:", flush=True)
-                        print(text, flush=True)
-                        stop_guest(proc)
-                        log.flush()
-                        print(f"{guest_name}: QEMU log:", flush=True)
-                        print(log_path.read_text(encoding="utf-8", errors="replace"), flush=True)
-                        return "crashed", None
-                    if text:
-                        snippet = " | ".join(
-                            line.strip() for line in text.splitlines() if line.strip()
-                        )[:240]
-                        print(
-                            f"{guest_name}: t={int(now - started)}s screen: {snippet}",
-                            flush=True,
-                        )
             time.sleep(1)
 
         print(
