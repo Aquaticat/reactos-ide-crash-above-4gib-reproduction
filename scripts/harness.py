@@ -204,6 +204,8 @@ def base_qemu_args(memory_mib: int) -> list[str]:
         "1",
         "-m",
         str(memory_mib),
+        "-serial",
+        "none",
         "-nic",
         "user,model=virtio-net-pci",
         "-vga",
