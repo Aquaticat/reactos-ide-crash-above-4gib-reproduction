@@ -157,7 +157,7 @@ def base_qemu_args(memory_mib: int) -> list[str]:
         "-machine",
         "pc,accel=kvm",
         "-cpu",
-        "host,migratable=on",
+        "Nehalem",
         "-smp",
         "1",
         "-m",
