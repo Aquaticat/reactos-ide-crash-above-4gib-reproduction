@@ -141,7 +141,7 @@ def run_qemu(
         )
         started = time.monotonic()
         deadline = started + timeout
-        next_scan = started + 30
+        next_scan = started + 10
         while True:
             code = proc.poll()
             if code is not None:
@@ -150,7 +150,7 @@ def run_qemu(
             if now >= deadline:
                 break
             if now >= next_scan:
-                next_scan = now + 30
+                next_scan = now + 10
                 if screendump(qmp_host, qmp_port, screen_path):
                     text = ocr(screen_path)
                     if "STOP:" in text or "shut down to prevent" in text:
