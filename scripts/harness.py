@@ -230,8 +230,14 @@ def command_install(args: argparse.Namespace) -> int:
         f"file={installed},format=qcow2,if=ide,index=0",
         "-drive",
         f"file={pathlib.Path(args.boot_iso).resolve()},media=cdrom,readonly=on,if=ide,index=2",
-        "-drive",
-        f"file={pathlib.Path(args.first_logon_iso).resolve()},media=cdrom,readonly=on,if=ide,index=3",
+        *(
+            []
+            if args.first_logon_iso is None
+            else [
+                "-drive",
+                f"file={pathlib.Path(args.first_logon_iso).resolve()},media=cdrom,readonly=on,if=ide,index=3",
+            ]
+        ),
         "-boot",
         "order=c,once=d",
         "-qmp",
@@ -334,7 +340,7 @@ def main() -> int:
     install = sub.add_parser("install")
     install.add_argument("--work", required=True)
     install.add_argument("--boot-iso", required=True)
-    install.add_argument("--first-logon-iso", required=True)
+    install.add_argument("--first-logon-iso")
     install.add_argument("--timeout", type=int, default=900)
     install.set_defaults(func=command_install)
 

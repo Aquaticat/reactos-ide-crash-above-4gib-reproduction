@@ -68,7 +68,7 @@ jobs:
           ISO=$(find work -maxdepth 1 -name 'reactos-*.iso' -print -quit)
           docker run --rm --device /dev/kvm -v "$PWD:/workspace" -w /workspace \
             reactos-repro python3 scripts/harness.py install --work work \
-            --boot-iso "$ISO" --first-logon-iso work/firstlogon.iso --timeout 480
+            --boot-iso "$ISO" --timeout 240
 
       - name: Control - boot the same IDE disk at 3 GiB and wait for the desktop logon script
         run: |
